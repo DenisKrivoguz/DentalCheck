@@ -117,7 +117,9 @@ internal class ScanSession(app: Application) : AndroidViewModel(app) {
     val shots = mutableStateListOf<ImageScanResult>()
     val angles get()=shots.map { it.layout.angle }
     val library=Library(app,viewModelScope)
-    val displayed get()=if(library.opened!=null) library.archived else shots.sortedBy { it.layout.angle.ordinal }
+    var example by mutableStateOf<ImageScanResult?>(null)
+    val displayed get()=example?.let { listOf(it) }
+        ?: if(library.opened!=null) library.archived else shots.sortedBy { it.layout.angle.ordinal }
     val history = mutableStateListOf<ImageScanResult>()
     private val detector = lazy { CariesDetector(app) }
     val layout = lazy { LayoutDetector(app) }
@@ -323,6 +325,10 @@ private fun DentalCheck(session: ScanSession, allowed: Boolean, permissionChange
             session.screen==Screen.Live && session.shots.isNotEmpty() -> Screen.Map
             else -> Screen.Home
         }
+        if (session.screen == Screen.Home && session.example != null) {
+            session.example = null
+            session.mapFocus.intValue = 0
+        }
         session.result=null
     }
     fun startCamera() {
@@ -339,7 +345,11 @@ private fun DentalCheck(session: ScanSession, allowed: Boolean, permissionChange
     when(session.screen) {
         Screen.Compare -> Comparison(session,::back)
         Screen.Map -> Overview(session,::back,::startCamera,::gallery,::video)
-        Screen.Home -> Home(session,::startCamera,::gallery,::video)
+        Screen.Home -> Home(session,::startCamera,::gallery,::video) {
+            session.mapFocus.intValue = 0
+            session.example = exampleResult()
+            session.screen = Screen.Map
+        }
         Screen.Live -> if (allowed) {
             Scanner(session,::back)
         } else Column {

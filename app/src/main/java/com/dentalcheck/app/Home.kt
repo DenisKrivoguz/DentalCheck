@@ -30,11 +30,11 @@ internal fun zones(n: Int) = when(n) {
 }
 
 @Composable
-internal fun Home(session: ScanSession, camera: () -> Unit, gallery: () -> Unit, video: () -> Unit) {
+internal fun Home(session: ScanSession, camera: () -> Unit, gallery: () -> Unit, video: () -> Unit, demo: () -> Unit) {
     ContentColumn {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(38.dp).background(Blue, RoundedCornerShape(13.dp)), Alignment.Center) {
-                Glyph(R.drawable.ic_mark, Color.White, 27.dp)
+                Glyph(R.drawable.ic_mark, Color.Unspecified, 33.dp)
             }
             androidx.compose.foundation.text.BasicText("DentalCheck", Modifier.weight(1f).padding(start = 9.dp),
                 style = Heading.copy(color = Ink, letterSpacing = (-0.8).sp), maxLines = 1,
@@ -47,9 +47,9 @@ internal fun Home(session: ScanSession, camera: () -> Unit, gallery: () -> Unit,
         if(session.shots.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().clip(Panel).background(Ink).clickable { session.screen=Screen.Map }.padding(16.dp),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                Glyph(R.drawable.ic_mark,Mint,30.dp)
+                Glyph(R.drawable.ic_mark,Color.Unspecified,30.dp)
                 Column(Modifier.weight(1f)) {
-                    Text(if(session.shots.any { it.demo }) "Демо-карта" else if(Angle.Partial in session.angles) "Моя проверка" else "Карта зубов",color=Color.White,fontWeight=FontWeight.Bold)
+                    Text(if(Angle.Partial in session.angles) "Моя проверка" else "Карта зубов",color=Color.White,fontWeight=FontWeight.Bold)
                     Text(session.angles.summary(),color=Mint,fontSize=14.sp)
                 }
                 Glyph(R.drawable.ic_right,Mint,19.dp)
@@ -66,6 +66,7 @@ internal fun Home(session: ScanSession, camera: () -> Unit, gallery: () -> Unit,
             }
             ImportActions(gallery,video)
         }
+        CheckRow(null, "Пример проверки", demo)
         SafetyNote()
         if (session.mode != Mode.Normal) {
             TextButton({ session.sheet = Sheet.Settings }) {
@@ -77,14 +78,18 @@ internal fun Home(session: ScanSession, camera: () -> Unit, gallery: () -> Unit,
 }
 
 @Composable
-internal fun CheckRow(check: ImageScanResult, title: String, open: () -> Unit) {
+internal fun CheckRow(check: ImageScanResult?, title: String, open: () -> Unit) {
     Row(Modifier.fillMaxWidth().clip(Panel).background(Color.White).clickable(onClick = open)
         .padding(13.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val frame = Modifier.size(62.dp).clip(RoundedCornerShape(13.dp))
-        Image(check.bitmap.asImageBitmap(), null, frame, contentScale = ContentScale.Crop)
+        if (check == null) Box(frame.background(Blue),contentAlignment=Alignment.Center) {
+            Glyph(R.drawable.ic_mark, Color.Unspecified, 48.dp)
+        }
+        else Image(check.bitmap.asImageBitmap(), null, frame, contentScale = ContentScale.Crop)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, fontWeight = FontWeight.SemiBold)
-            Text("${check.timestamp.date()}  ·  ${zones(check.detections.size)}", color = Muted, style = MaterialTheme.typography.bodyMedium)
+            Text(if (check == null) "Карта зубов и отметки" else
+                "${check.timestamp.date()}  ·  ${zones(check.detections.size)}", color = Muted, style = MaterialTheme.typography.bodyMedium)
         }
         Glyph(R.drawable.ic_right, Muted, 19.dp)
     }

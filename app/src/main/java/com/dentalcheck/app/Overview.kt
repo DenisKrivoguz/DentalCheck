@@ -114,12 +114,12 @@ internal fun Overview(session:ScanSession,back:()->Unit,camera:()->Unit,gallery:
         }
         Text("Добавить к проверке",fontWeight=FontWeight.Medium,fontSize=15.sp)
         ImportActions(gallery,video)
-        } else if(demo) Text("Демонстрационная проверка",color=Muted)
+        } else if(demo) Text("Пример на иллюстрации",color=Muted)
         else Text("Сохранено ${library.opened?.created?.fullDate().orEmpty()}",color=Muted)
         SafetyNote()
     }
     Column {
-        TopBar(when { demo -> "Демо-карта"; archived -> "Из архива"; onlyFragments -> "Проверка"; else -> "Карта зубов" },back) {
+        TopBar(when { archived -> "Из архива"; onlyFragments -> "Проверка"; else -> "Карта зубов" },back) {
             PdfAction(session,items)
         }
         BoxWithConstraints(Modifier.weight(1f)) {

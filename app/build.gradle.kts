@@ -12,17 +12,8 @@ android {
         applicationId = "com.dentalcheck.app.preview"
         minSdk = 26
         targetSdk = 35
-        versionCode = 101
-        versionName = "1.0.1"
-    }
-
-    splits {
-        abi {
-            isEnable = true
-            reset()
-            include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
-            isUniversalApk = true
-        }
+        versionCode = 102
+        versionName = "1.0.2"
     }
 
     buildFeatures {

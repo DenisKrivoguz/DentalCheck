@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 100 100">
+  <title>DentalCheck</title>
+  <rect x="1" y="1" width="98" height="98" rx="28" fill="#174BDD"/>
+  <g transform="translate(6 4) scale(.88)">
+    <path d="M49 22C37 20 22 10 13 27C6 40 18 54 20 68C23 88 31 93 36 84C40 77 41 68 48 68C55 68 56 77 60 84C66 95 75 86 77 68C78 59 82 54 84 46L60 61Q55 65 50 61L32 45C26 39 34 31 40 36L55 47L80 23C72 14 59 19 49 22Z" fill="#FFFFFF"/>
+    <path d="M37 40L55 54L89 24" fill="none" stroke="#174BDD" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M37 40L55 54L89 24" fill="none" stroke="#63F5E0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

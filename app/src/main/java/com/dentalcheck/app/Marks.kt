@@ -87,7 +87,7 @@ internal fun saveReport(context: Context, result: ImageScanResult, document: Uri
         canvas.drawBitmap(src, 0f,0f,null)
         drawMarks(canvas,src.width.toFloat(),src.height.toFloat(),result.detections,unit)
         val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = unit*13 }
-        val lines = listOf("DentalCheck    ${result.timestamp.date()}",
+        val lines = listOf(if (result.demo) "DentalCheck    Пример на иллюстрации" else "DentalCheck    ${result.timestamp.date()}",
             "${result.layout.angle.label}    ${zones(result.detections.size)}",
             "Проверка по фото не заменяет осмотр стоматолога.")
         lines.forEachIndexed { i,line ->

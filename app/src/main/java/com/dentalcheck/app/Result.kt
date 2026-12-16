@@ -46,7 +46,7 @@ internal fun Result(check: ImageScanResult, back: () -> Unit, fromMap: Boolean, 
         }
         val picture:@Composable ColumnScope.()->Unit={
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(check.source, Modifier.weight(1f), color = Muted)
+                Text(if (check.demo) "Пример на иллюстрации" else check.source, Modifier.weight(1f), color = Muted)
                 Text(check.timestamp.date(), color = Muted, fontSize = 14.sp)
             }
             Box(Modifier.fillMaxWidth().heightIn(max = 440.dp), contentAlignment = Alignment.Center) {
