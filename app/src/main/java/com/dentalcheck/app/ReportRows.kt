@@ -19,7 +19,7 @@ internal data class ReportRow(val image: Int, val zone: Int, val tooth: String) 
     }
 }
 
-internal data class ReportSheet(val rows: List<ReportRow>)
+internal data class ReportSheet(val rows: List<ReportRow>, val photoStart:Int=0)
 internal fun formulaSide(ids:Set<Int>,quadrant:Int):String {
     val teeth=ids.filter { it/10==quadrant && it%10 in 1..8 }.sorted()
     val ordered=if(quadrant==1 || quadrant==4) teeth.reversed() else teeth
@@ -35,6 +35,8 @@ internal fun reportPages(numbers: List<List<Int?>>, pairs: List<List<Int?>>): Li
             ReportRow(image,i+1,label)
         }
     }.sortedBy { it.order }
+    if(rows.isEmpty() && numbers.size>FIRST_ROWS)
+        return listOf(ReportSheet(emptyList()))+(FIRST_ROWS until numbers.size step MORE_ROWS).map { ReportSheet(emptyList(),it) }
     return listOf(ReportSheet(rows.take(FIRST_ROWS))) + rows.drop(FIRST_ROWS).chunked(MORE_ROWS).map(::ReportSheet)
 }
 
@@ -44,6 +46,7 @@ internal fun photoPageAt(sheets:List<ReportSheet>,page:Int,x:Float,y:Float,image
     val offset=y-(if(page==0) FIRST_TABLE else NEXT_TABLE)-TABLE_HEADER
     if(offset<0) return null
     val i=(offset/ROW_HEIGHT).toInt()
-    val image=if(sheet.rows.isEmpty()) i else sheet.rows.getOrNull(i)?.image ?: return null
+    if(i>=(if(page==0) FIRST_ROWS else MORE_ROWS)) return null
+    val image=if(sheet.rows.isEmpty()) i+sheet.photoStart else sheet.rows.getOrNull(i)?.image ?: return null
     return if(image in 0 until imageCount) sheets.size+image else null
 }

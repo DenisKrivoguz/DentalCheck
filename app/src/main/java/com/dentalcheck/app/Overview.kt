@@ -61,7 +61,10 @@ internal fun Overview(session:ScanSession,back:()->Unit,camera:()->Unit,gallery:
         }
         VisitActions(session,items)
         if(focus!=0) Row(verticalAlignment=Alignment.CenterVertically) {
-            Text("Зуб $focus",Modifier.weight(1f),fontWeight=FontWeight.Bold)
+            Column(Modifier.weight(1f)) {
+                Text("Зуб $focus",fontWeight=FontWeight.Bold)
+                Text(filtered.map { it.layout.angle.label }.distinct().joinToString(" · "),fontSize=13.sp,color=Muted)
+            }
             TextButton({ selected=0 }) { Text("Показать все") }
         }
         if(!onlyFragments) Text(if(observed.isEmpty()) "Номера зубов не определены." else
@@ -77,7 +80,7 @@ internal fun Overview(session:ScanSession,back:()->Unit,camera:()->Unit,gallery:
                     Image(check.bitmap.asImageBitmap(),null,Modifier.size(74.dp,56.dp).clip(RoundedCornerShape(12.dp)),
                         contentScale=ContentScale.Crop)
                     Column(Modifier.weight(1f)) {
-                        Text(if(check.layout.angle==Angle.Partial) "Фрагмент ${partial.indexOf(check)+1}" else check.layout.angle.label,fontWeight=FontWeight.Bold)
+                        Text(frameName(items.map { it.layout.angle },items.indexOf(check)),fontWeight=FontWeight.Bold)
                         Text(zones(check.detections.size),color=Muted,fontSize=14.sp)
                         if(check.layout.angle==Angle.Partial) Text("Без ракурса",color=Muted,fontSize=12.sp,lineHeight=16.sp)
                         else if(check.detections.isNotEmpty() && check.numbers.all { it==null } && check.pairStarts.all { it==null })
@@ -106,10 +109,10 @@ internal fun Overview(session:ScanSession,back:()->Unit,camera:()->Unit,gallery:
             }
         }
         if(!demo && !archived) {
-        if(focus==0 && items.size<standardAngles.size+MAX_FRAGMENTS) {
+        if(focus==0 && items.size<MAX_VISIT) {
             if(partial.isNotEmpty()) Text("В одной проверке можно сохранить до трёх фрагментов без ракурса.",color=Muted,fontSize=14.sp,lineHeight=19.sp)
             Button(camera,Modifier.fillMaxWidth().heightIn(min=52.dp)) {
-                Text("Снять другой участок")
+                Text("Продолжить сканирование")
             }
         }
         Text("Добавить к проверке",fontWeight=FontWeight.Medium,fontSize=15.sp)

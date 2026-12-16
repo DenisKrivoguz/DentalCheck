@@ -15,6 +15,17 @@ internal fun nextAngle(done:Set<Angle>) = Angle.entries.take(3).firstOrNull { it
 internal fun fdi(index:Int) = 10*(1+(index-1)/8)+1+(index-1)%8
 
 internal class LayoutPrediction(val angle:Angle, val probability:Float, val mask:IntArray, val visible:Set<Int>) {
+    // Compute once per frame, outside the UI comparison loop.
+    val centers by lazy {
+        val x=IntArray(49)
+        val y=IntArray(49)
+        val n=IntArray(49)
+        mask.forEachIndexed { i,id ->
+            if(id in 11..48) { n[id]++; x[id]+=i%64; y[id]+=i/64 }
+        }
+        Array(49) { id -> if(n[id]<10) null else x[id]/n[id] to y[id]/n[id] }
+    }
+
     // Require center support and a majority over the whole rectangle. No nearest-neighbour filling.
     fun tooth(box:Detection):Int? {
         if(angle==Angle.Partial) return null

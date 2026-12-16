@@ -23,10 +23,8 @@ internal fun writePdf(items:List<ImageScanResult>,out:OutputStream) {
     val summaries=reportPages(items.map { it.numbers },items.map { it.pairStarts })
     val total=summaries.size+items.size
     val date=if (items.any { it.demo }) "Пример" else items.minOf { it.timestamp }.fullDate()
-    val names=items.mapIndexed { i,item ->
-        if (item.layout.angle==Angle.Partial) "Фрагмент ${items.take(i+1).count { it.layout.angle==Angle.Partial }}"
-        else item.layout.angle.label
-    }
+    val angles=items.map { it.layout.angle }
+    val names=angles.indices.map { frameName(angles,it) }
     val pdf=PdfDocument()
     try {
         fun page(number:Int,title:String,w:Int,h:Int,content:Page.()->Unit) {
@@ -42,12 +40,12 @@ internal fun writePdf(items:List<ImageScanResult>,out:OutputStream) {
             } finally { pdf.finishPage(sheet) }
         }
         summaries.forEachIndexed { index,summary ->
-            page(index+1,if(index==0) "Карта зубов" else "Отметки",WIDTH,HEIGHT) {
+            page(index+1,if(index==0) "Карта зубов" else if(summary.rows.isEmpty()) "Снимки" else "Отметки",WIDTH,HEIGHT) {
                 if(index==0) {
                     chart(items)
                     formula(items.flatMap { it.layout.visible }.toSet())
                 }
-                table(summary.rows,names,items,summaries.size,index==0)
+                table(summary.rows,names,items,summaries.size,index==0,summary.photoStart)
             }
         }
         items.forEachIndexed { i,item ->
@@ -119,7 +117,7 @@ private class Page(val canvas:Canvas) {
         }
     }
 
-    fun table(rows:List<ReportRow>,names:List<String>,items:List<ImageScanResult>,summaryCount:Int,first:Boolean) {
+    fun table(rows:List<ReportRow>,names:List<String>,items:List<ImageScanResult>,summaryCount:Int,first:Boolean,photoStart:Int) {
         val top=if(first) FIRST_TABLE else NEXT_TABLE
         if(first) {
             text(if(rows.isEmpty()) "Снимки" else "Отметки",34,top-16,17,ink,true)
@@ -131,8 +129,9 @@ private class Page(val canvas:Canvas) {
         if(rows.isEmpty()) {
             text("Ракурс",46,top+21,12,muted,true)
             text("Распознано зубов",230,top+21,12,muted,true)
-            items.forEachIndexed { i,item ->
-                val y=top+TABLE_HEADER+i*ROW_HEIGHT
+            items.drop(photoStart).take(if(first) FIRST_ROWS else MORE_ROWS).forEachIndexed { k,item ->
+                val i=k+photoStart
+                val y=top+TABLE_HEADER+k*ROW_HEIGHT
                 text(names[i],46,y+20,13)
                 text(item.layout.visible.size.toString(),230,y+20,13)
                 text((summaryCount+i+1).toString(),545,y+20,13,blue,true,true)

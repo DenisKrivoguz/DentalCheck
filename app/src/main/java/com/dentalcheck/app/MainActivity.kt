@@ -110,8 +110,8 @@ internal class ScanSession(app: Application) : AndroidViewModel(app) {
     var fromHistory = false
     var fromMap = false
     var progress by mutableStateOf<Progress?>(null)
-    var processing by mutableStateOf(false)
-    var liveMessage by mutableStateOf("")
+    var stream = StreamScan(true)
+        private set
     var runId by mutableIntStateOf(0)
     val mapFocus=mutableIntStateOf(0)
     val shots = mutableStateListOf<ImageScanResult>()
@@ -130,26 +130,27 @@ internal class ScanSession(app: Application) : AndroidViewModel(app) {
         runId++
         job?.cancel()
         busy=false
-        processing=false
         progress=null
-        liveMessage=""
+        if(screen != Screen.Live) stream = StreamScan(true)
     }
 
     private suspend fun analyze(item:Candidate,chosen:Mode,
         neighbours:suspend () -> List<Frame>):ImageScanResult {
-        val photo=item.photo
-        val main=detector.value.analyzeShot(photo,chosen.threshold,item.layout.angle)
-        val analysis=if (main.detections.isEmpty()) main
-            else detector.value.checkNeighbours(item,main,neighbours())
-        return layout.value.assign(ImageScanResult(photo,analysis.detections,item.source,analysis.maxConfidence,
-            chosen,assessImageQuality(photo),item.layout))
+        val main=detector.value.analyzeShot(item.photo,chosen.threshold,item.layout.angle)
+        val nearby=neighbours()
+        val alternate=if(main.detections.isEmpty() && nearby.size==2)
+            detector.value.alternateReference(item,nearby,chosen.threshold,layout.value) else null
+        val reference=alternate?.first ?: item
+        val analysis=alternate?.second ?: detector.value.checkNeighbours(item,main,nearby)
+        return layout.value.assign(ImageScanResult(reference.photo,analysis.detections,reference.source,
+            analysis.maxConfidence,chosen,assessImageQuality(reference.photo),reference.layout))
     }
 
-    private fun record(check:ImageScanResult) {
+    private fun record(check:ImageScanResult, keepView:Boolean=false) {
         if(check.layout.angle==Angle.Partial) {
             val parts=shots.filter { it.layout.angle==Angle.Partial }
             if(parts.size>=MAX_FRAGMENTS) return
-        } else shots.removeAll { it.layout.angle==check.layout.angle }
+        } else if (!keepView) shots.removeAll { it.layout.angle==check.layout.angle }
         shots.add(check)
         library.savedDraft=null
         if(check.demo) return
@@ -167,16 +168,17 @@ internal class ScanSession(app: Application) : AndroidViewModel(app) {
     }
 
     fun files(source: Source, append:Boolean=false) {
-        if(busy || processing) return
+        if(busy) return
         mapFocus.intValue=0
         busy=true
         val chosen=mode
-        val existing=if(append) shots.filter { it.layout.angle==Angle.Partial } else emptyList()
+        val previous=if(append) shots.toList() else emptyList()
+        val existing=previous.filter { it.layout.angle==Angle.Partial }
         val token=++runId
         job=viewModelScope.launch {
             try {
                 val checks=withContext(Dispatchers.IO) {
-                    val picks=inspectFiles(getApplication(),source,layout.value) {
+                    val picks=inspectFiles(getApplication(),source,layout.value,previous) {
                         if(runId==token) progress=it
                     }
                     val signatures=existing.map { estimateFrame(it.bitmap).samples }
@@ -200,8 +202,11 @@ internal class ScanSession(app: Application) : AndroidViewModel(app) {
                             if (e is CancellationException) throw e
                             false
                         }
-                        selected.map { item ->
+                        selected.mapIndexed { i,item ->
                             ensureActive()
+                            if (source is Source.Video && runId==token)
+                                progress=Progress(i,selected.size,selected.size,item.photo.progressThumb(),
+                                    progress?.coverage,reviewing=true)
                             analyze(item,chosen) {
                                 if (!ready || replay == null) emptyList() else
                                     item.neighbourIndices.distinct().mapNotNull { index ->
@@ -219,13 +224,14 @@ internal class ScanSession(app: Application) : AndroidViewModel(app) {
                 if(token!=runId) return@launch
                 if(checks.isEmpty()) {
                     failure=when {
+                        append && source is Source.Video -> "Новых участков на видео не найдено."
                         existing.size>=MAX_FRAGMENTS -> "В проверке уже три фрагмента. Для другого участка начните новую проверку."
                         existing.isNotEmpty() -> "Новых подходящих кадров нет. Снимите другой участок при хорошем освещении."
                         else -> "Не удалось проверить снимок. Покажите зубы в центре кадра, проверьте свет и резкость."
                     }
                 } else {
                     if(!append) shots.clear()
-                    checks.forEach(::record)
+                    checks.forEach { record(it,keepView=source is Source.Video) }
                     screen=Screen.Map
                 }
             } catch(e:Exception) {
@@ -236,47 +242,49 @@ internal class ScanSession(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun live(recent:List<Frame>) {
-        val frame = recent.maxBy { it.quality.score }
-        if(processing || screen!=Screen.Live) return
-        val token=runId
-        processing=true
+    fun beginStream() {
+        stream=StreamScan(true,shots.toList())
+        screen=Screen.Live
+    }
+
+    fun discardStream() { stream=StreamScan(true) }
+
+    fun finishStream() {
+        if(busy || screen!=Screen.Live || !stream.hasFrames) return
+        val bursts=stream.bursts()
+        val coverage=stream.coverage
+        val current=shots.toList()
         val chosen=mode
-        val done=angles.toSet()
-        val parts=shots.filter { it.layout.angle==Angle.Partial }
+        val token=++runId
+        busy=true
         job=viewModelScope.launch {
             try {
-                val (angle,check)=withContext(Dispatchers.Default) {
-                    val item=candidate(frame.photo,"Сканер",layout.value,frame.quality)
-                    val angle=item?.layout?.angle
-                    val skip=if(angle==Angle.Partial) parts.size>=MAX_FRAGMENTS ||
-                        parts.any { nearDuplicate(estimateFrame(it.bitmap).samples,frame.quality.samples) }
-                    else angle in done
-                    angle to item?.takeUnless { skip }?.let { itemToCheck ->
-                        analyze(itemToCheck,chosen) { recent.filter { it.number != frame.number } }
+                val checks=withContext(Dispatchers.Default) {
+                    val prior=current.filter { it.layout.angle==Angle.Partial }
+                        .map { estimateFrame(it.bitmap).samples }
+                    var capacity=MAX_FRAGMENTS-prior.size
+                    bursts.mapIndexedNotNull { i,burst ->
+                        ensureActive()
+                        val item=burst.item
+                        if(item.layout.angle==Angle.Partial) {
+                            val sig=estimateFrame(item.photo).samples
+                            if(capacity<=0 || prior.any { nearDuplicate(it,sig) }) return@mapIndexedNotNull null
+                            capacity--
+                        }
+                        if(token==runId) progress=Progress(i,bursts.size,bursts.size,
+                            item.photo.progressThumb(),coverage,reviewing=true)
+                        analyze(item,chosen) { burst.neighbours }
                     }
                 }
                 if(token!=runId) return@launch
-                if(check!=null) record(check)
-                val next=nextAngle(angles.toSet())
-                liveMessage=when {
-                    angle==null -> "Расположите зубы в рамке"
-                    angle==Angle.Partial && check==null -> "Снимите другой участок"
-                    angle==Angle.Partial -> "Снимок готов"
-                    check==null -> "Этот ракурс уже есть"
-                    else -> "Снято · ${angle.label.lowercase()}"
-                }
-                if(angle==Angle.Partial && parts.size>=MAX_FRAGMENTS) {
-                    failure="В проверке уже три фрагмента. Для другого участка начните новую проверку."
-                    screen=Screen.Map
-                } else if(check!=null && (next==null || angle==Angle.Partial)) screen=Screen.Map
-                else delay(1250)
+                checks.forEach { record(it,keepView=true) }
+                discardStream()
+                screen=Screen.Map
             } catch(e:Exception) {
                 if(e is CancellationException) throw e
-                Log.e("DentalCheck","Capture",e)
-                failure="Не удалось обработать кадр."
-                screen=if(shots.isEmpty()) Screen.Home else Screen.Map
-            } finally { if(token==runId) { processing=false;liveMessage="" } }
+                Log.e("DentalCheck","Video review",e)
+                failure="Не удалось проверить видео. Попробуйте ещё раз."
+            } finally { if(token==runId) { busy=false;progress=null } }
         }
     }
 
@@ -320,6 +328,7 @@ private fun DentalCheck(session: ScanSession, allowed: Boolean, permissionChange
     fun back() {
         if(library.operation!=null) return
         session.stop()
+        if (session.screen==Screen.Live) session.discardStream()
         session.screen=when {
             session.screen==Screen.Report -> { library.closeReport(); Screen.Map }
             session.screen==Screen.Compare -> { library.comparison=emptyList(); Screen.Map }
@@ -342,7 +351,7 @@ private fun DentalCheck(session: ScanSession, allowed: Boolean, permissionChange
             session.shots.clear()
             library.savedDraft=null
         }
-        session.screen=Screen.Live
+        session.beginStream()
         if(!allowed) camera.launch(Manifest.permission.CAMERA)
     }
     BackHandler(session.screen!=Screen.Home || session.busy) { if(session.busy) session.stop() else back() }
@@ -410,11 +419,13 @@ private fun DentalCheck(session: ScanSession, allowed: Boolean, permissionChange
         AlertDialog(onDismissRequest = session::stop,
             confirmButton = { TextButton(session::stop) { Text("Отменить") } }, text = {
             Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                Text("Проверяем снимки",style=Heading)
+                Text(if(p?.reviewing==true) "Проверяем участки" else if(p?.coverage!=null) "Смотрим видео" else "Проверяем снимки",style=Heading)
                 if(p==null) LinearProgressIndicator() else {
                     p.thumbnail?.let { Image(it.asImageBitmap(),"Кадр",Modifier.fillMaxWidth().height(150.dp)) }
                     LinearProgressIndicator(progress={p.done.toFloat()/p.total},modifier=Modifier.fillMaxWidth())
-                    Text("Обработка ${p.done} из ${p.total} · отобрано ${p.found}")
+                    p.coverage?.let { MiniChart(it,emptySet(),compact=true) }
+                    if(p.reviewing) Text("Кадр ${p.done+1} из ${p.total}")
+                    else if(p.coverage==null) Text("Обработка ${p.done} из ${p.total} · отобрано ${p.found}")
                 }
             }
         })

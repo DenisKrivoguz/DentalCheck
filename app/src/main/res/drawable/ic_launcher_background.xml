@@ -1,4 +1,6 @@
-<?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <solid android:color="#174BDD" />
-</shape>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape><solid android:color="#02083C" /></shape></item>
+    <item android:gravity="center" android:width="74dp" android:height="74dp">
+        <bitmap android:src="@drawable/scan_art" android:gravity="fill" android:filter="true" />
+    </item>
+</layer-list>

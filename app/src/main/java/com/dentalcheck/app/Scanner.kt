@@ -59,15 +59,14 @@ internal fun Scanner(session: ScanSession, close: () -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
     val executor = remember(viewport,attempt) { Executors.newSingleThreadExecutor() }
 
-    var gate by remember { mutableStateOf<CaptureGate?>(null) }
-    val candidates = remember { mutableListOf<Frame>() }
+    val stream=session.stream
+    var armed by remember { mutableStateOf(false) }
     var decision by remember { mutableStateOf<Decision?>(null) }
     var generation by remember { mutableIntStateOf(0) }
     fun disarm() {
         focus = null
-        gate?.cancel()
-        candidates.clear()
-        gate = null
+        stream.interrupt()
+        armed = false
         decision = null
         generation++
         guide.stop()
@@ -89,9 +88,9 @@ internal fun Scanner(session: ScanSession, close: () -> Unit) {
         }
         val token = ++generation
         acceptAfter = SystemClock.elapsedRealtime() + 300L
-        candidates.clear()
+        stream.interrupt()
         decision = null
-        gate = CaptureGate()
+        armed = true
         focus = spot
         future.addListener({
             if (generation == token && focus != null) {
@@ -103,22 +102,27 @@ internal fun Scanner(session: ScanSession, close: () -> Unit) {
         },main)
     }
     var paused by remember { mutableStateOf(false) }
-    val next=nextAngle(session.angles.toSet())
-    val instruction=if(session.shots.isEmpty()) "Покажите участок зубов"
-        else next?.instruction ?: "Покажите другой участок"
-    LaunchedEffect(camera,paused,session.processing,viewport,error) {
+    var leave by remember { mutableStateOf(false) }
+    val coverage=stream.coverage
+    val instruction=coverage.instruction()
+    LaunchedEffect(camera,paused,session.busy,viewport,error,leave) {
         val cam=camera ?: return@LaunchedEffect
-        if(!paused && !session.processing && viewport!=IntSize.Zero && error==null) {
-            gate=CaptureGate()
+        if(!leave && !paused && !session.busy && viewport!=IntSize.Zero && error==null) {
+            stream.interrupt()
+            armed=true
             refocus = RefocusPolicy()
             focusAt(Offset(viewport.width/2f,viewport.height/2f),cam)
-            if(session.sound) guide.say(instruction)
+        } else disarm()
+    }
+    LaunchedEffect(instruction,session.sound,paused,camera,session.busy,leave) {
+        if(session.sound && !leave && !paused && !session.busy && camera!=null) {
+            delay(400)
+            guide.say(instruction,coverage.angles.isNotEmpty())
         }
     }
-    LaunchedEffect(session.liveMessage) {
-        if(session.sound && session.liveMessage.isNotEmpty()) guide.say(session.liveMessage,session.liveMessage.startsWith("Снято"))
-    }
-    CueEffect(session.sound,guide,decision?.cue,true)
+    val cue=decision?.cue
+    CueEffect(session.sound && !paused && !session.busy,guide,
+        cue?.takeUnless { it==Cue.Hold || it==Cue.Done || it==Cue.Motion },true)
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) paused=false
@@ -169,7 +173,7 @@ internal fun Scanner(session: ScanSession, close: () -> Unit) {
                     var sequence = 0
                     analysis.setAnalyzer(executor) { image ->
                         val time = SystemClock.elapsedRealtime()
-                        if (time-last < 210L) {
+                        if (time-last < SAMPLE_MS || session.busy || !armed || focus!=null || time<acceptAfter) {
                             image.close()
                             return@setAnalyzer
                         }
@@ -183,11 +187,13 @@ internal fun Scanner(session: ScanSession, close: () -> Unit) {
                             val fraction = field.height.toFloat() / bitmap.height
                             val quality = session.layout.value.assess(field).forStream(field)
                             val frame = Frame(field,quality,time,++sequence)
+                            val pick = candidate(field,"Видеосканер",session.layout.value,quality)
+                            pick?.layout?.centers
                             main.execute {
-                                if (active && !session.processing && time >= acceptAfter && token == generation &&
+                                if (active && !session.busy && time >= acceptAfter && token == generation &&
                                     owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                                    if (focus != null || gate == null) return@execute
-                                    val signal = gate?.sample(time,quality) ?: return@execute
+                                    if (focus != null || !armed) return@execute
+                                    val signal = stream.sample(frame,pick)
                                     val target = refocus.sample(time,quality,signal.cue)
                                     if (target != null) {
                                         focusAt(Offset(viewport.width * target.x,
@@ -196,16 +202,6 @@ internal fun Scanner(session: ScanSession, close: () -> Unit) {
                                     }
                                     decision = if (signal.cue == Cue.Soft && refocus.stepBack)
                                         Decision(Cue.StepBack) else signal
-                                    if (signal.since == null) candidates.clear()
-                                    else {
-                                        val recent = bestFrames(candidates,frame,signal.since)
-                                        candidates.clear()
-                                        candidates.addAll(recent)
-                                        if (signal.cue == Cue.Done) {
-                                            disarm()
-                                            session.live(recent)
-                                        }
-                                    }
                                 }
                             }
                         } catch (e: Exception) {
@@ -222,9 +218,8 @@ internal fun Scanner(session: ScanSession, close: () -> Unit) {
         onDispose {
             active = false
             generation++
-            gate?.cancel()
-            if (gate != null) gate = CaptureGate()
-            candidates.clear()
+            armed=false
+            stream.interrupt()
             decision = null
             focus = null
             analysis.clearAnalyzer()
@@ -234,19 +229,25 @@ internal fun Scanner(session: ScanSession, close: () -> Unit) {
         }
     }
 
-    val hint = session.liveMessage.ifEmpty {
-        when {
-            session.processing -> "Проверяем снимок…"
-            focus != null -> "Наводим резкость…"
-            else -> decision?.cue?.text ?: "Наведите камеру на зубы"
-        }
+    val hint=when {
+        focus!=null -> "Наводим резкость…"
+        cue==Cue.Done -> "Ведите камеру дальше"
+        cue==Cue.Motion -> "Ведите камеру медленнее"
+        cue==Cue.Hold -> "Задержитесь здесь"
+        else -> cue?.text ?: "Наведите камеру на зубы"
     }
+    fun exit() { if(stream.hasFrames) leave=true else close() }
+    androidx.activity.compose.BackHandler(!session.busy && !leave) { exit() }
+    if(leave) AlertDialog(onDismissRequest={leave=false},title={Text("Закончить съёмку?")},
+        confirmButton={TextButton({ leave=false; session.finishStream() }) { Text("Проверить") }},
+        dismissButton={TextButton(close) { Text("Выйти без сохранения") }})
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth > maxHeight
+        val compact = maxHeight < 660.dp && !wide
         val top: @Composable () -> Unit = {
             Row(Modifier.fillMaxWidth().padding(10.dp,6.dp),verticalAlignment=Alignment.CenterVertically) {
-                RoundAction(R.drawable.ic_close,"Закрыть",close,Ink, Color.White)
-                Text("Сканер",Modifier.weight(1f),color=Color.White,fontWeight=FontWeight.Bold,textAlign=TextAlign.Center)
+                RoundAction(R.drawable.ic_close,"Закрыть",::exit,Ink, Color.White)
+                Text("Видеосканер",Modifier.weight(1f),color=Color.White,fontWeight=FontWeight.Bold,textAlign=TextAlign.Center)
                 VoiceToggle(session)
                 RoundAction(R.drawable.ic_flash,if (torch) "Выключить фонарик" else "Включить фонарик",{
                     camera?.let { cam ->
@@ -264,18 +265,18 @@ internal fun Scanner(session: ScanSession, close: () -> Unit) {
                     Text(error!!, color=Gold,textAlign=TextAlign.Center)
                     Button({ error=null; torch=false; attempt++ }) { Text("Повторить") }
                 } else {
-                    Text(instruction,color=Color.White,style=Heading,textAlign=TextAlign.Center)
-                    Text(hint,color=Mint,textAlign=TextAlign.Center)
-                    LinearProgressIndicator(progress={decision?.progress ?: 0f},
-                        modifier=Modifier.fillMaxWidth(.82f),color=Mint,trackColor=Muted)
-                    if(session.shots.isNotEmpty()) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
-                        standardAngles.take(3).forEach {
-                            Text(if(it in session.angles) "✓ ${it.label}" else it.label,
-                                color=if(it in session.angles) Mint else Color.White,fontSize=14.sp)
-                        }
-                    }
-                    if(session.shots.isNotEmpty()) Button(close,enabled=!session.processing) { Text("К результатам") }
-                    else Text("Сканер сам выберет кадр",fontSize=14.sp,color=Color(0xFFBDCCE2))
+                    Text(instruction,color=Color.White,fontSize=19.sp,lineHeight=23.sp,
+                        fontWeight=FontWeight.Bold,textAlign=TextAlign.Center)
+                }
+                MiniChart(coverage,stream.current,compact=compact)
+                if(coverage.fragments>0) Text("Без номера · ${coverage.fragments}",color=Color.White,fontSize=13.sp)
+                Button({ if(stream.hasFrames) session.finishStream() else close() },
+                    enabled=!session.busy && (stream.hasFrames || session.shots.isNotEmpty()),
+                    modifier=Modifier.widthIn(max=450.dp).fillMaxWidth().heightIn(min=48.dp),
+                    colors=ButtonDefaults.buttonColors(containerColor=Mint,contentColor=Night,
+                        disabledContainerColor=Ink,disabledContentColor=Color(0xFFACBFDB))) {
+                    Text(if(!stream.hasFrames && session.shots.isNotEmpty()) "К карте" else "Завершить и проверить",
+                        fontWeight=FontWeight.Bold,fontSize=16.sp)
                 }
             }
         }
@@ -284,6 +285,11 @@ internal fun Scanner(session: ScanSession, close: () -> Unit) {
                 Box(Modifier.aspectRatio(if (wide) 4f/3 else 3f/4).clip(RoundedCornerShape(24.dp))) {
                     AndroidView(factory = { preview },modifier=Modifier.fillMaxSize().onSizeChanged { viewport=it })
                     Guide(focus)
+                    Box(Modifier.align(Alignment.BottomCenter).padding(10.dp)
+                        .background(Night.copy(alpha=.88f),RoundedCornerShape(18.dp))
+                        .padding(horizontal=14.dp,vertical=6.dp)) {
+                        Text(hint,color=Mint,fontSize=14.sp,textAlign=TextAlign.Center)
+                    }
 
                 }
             }
@@ -303,8 +309,8 @@ internal fun Scanner(session: ScanSession, close: () -> Unit) {
 private fun Guide(focus: Offset?) {
     Canvas(Modifier.fillMaxSize()) {
         val x = size.width*0.095f
-        val y = size.height*0.268f
-        val side = 42.dp.toPx()
+        val y = maxOf(size.height*.07f,(size.height-size.width*.68f)/2f)
+        val side = minOf(42.dp.toPx(),size.height*.25f)
         val paint = Stroke(width = 3.dp.toPx(),cap=StrokeCap.Round)
         for ((p,angle) in listOf(Offset(x,y) to 180f,Offset(size.width-x-side,y) to 270f,
             Offset(x,size.height-y-side) to 90f, Offset(size.width-x-side,size.height-y-side) to 0f)) {

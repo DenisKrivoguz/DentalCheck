@@ -78,7 +78,12 @@ internal fun File.digest():ByteArray {
 internal class ArchiveStore(private val root:File) {
     private fun validateFrames(frames:List<SavedFrame>) {
         val known=frames.map { it.angle }.filter { it!=Angle.Partial }
-        require(known.distinct().size==known.size && frames.size-known.size<=MAX_FRAGMENTS)
+        require(frames.size-known.size<=MAX_FRAGMENTS)
+        for (angle in known.distinct()) {
+            val group=frames.filter { it.angle==angle }
+            require(group.size<=MAX_PER_VIEW)
+            if (group.size>1) require((group.last().visible-group.first().visible).isNotEmpty())
+        }
         for(f in frames) {
             require(f.pairStarts.size==f.boxes.size)
             f.pairStarts.forEachIndexed { i,n ->
@@ -96,7 +101,7 @@ internal class ArchiveStore(private val root:File) {
     }
 
     @Synchronized fun save(count:Int,write:(Int,File)->SavedFrame):SavedVisit {
-        require(count in 1..(5+MAX_FRAGMENTS))
+        require(count in 1..MAX_VISIT)
         val id=UUID.randomUUID().toString()
         val tmp=File(root,".writing-$id")
         check(tmp.mkdirs())
@@ -130,7 +135,7 @@ internal class ArchiveStore(private val root:File) {
                 else -> error("Unsupported visit format")
             }
             val created=input.readLong()
-            val count=input.readInt().also { require(it in 1..(5+MAX_FRAGMENTS)) }
+            val count=input.readInt().also { require(it in 1..MAX_VISIT) }
             val frames=List(count) {
                 require(File(dir,"$it.png").length()>0L)
                 input.frame(withCounts,format=="DentalCheck/3")

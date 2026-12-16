@@ -6,7 +6,7 @@ internal const val MAX_FRAGMENTS=3
 internal val standardAngles=Angle.entries.filter { it!=Angle.Partial }
 internal fun Collection<Angle>.summary():String {
     val extra=count { it==Angle.Partial }
-    val known=size-extra
+    val known=filter { it!=Angle.Partial }.distinct().size
     return when {
         extra==0 -> "Ракурсов $known из 5"
         known==0 -> "Без ракурса · $extra"

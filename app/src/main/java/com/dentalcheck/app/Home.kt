@@ -33,8 +33,8 @@ internal fun zones(n: Int) = when(n) {
 internal fun Home(session: ScanSession, camera: () -> Unit, gallery: () -> Unit, video: () -> Unit, demo: () -> Unit) {
     ContentColumn {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(38.dp).background(Blue, RoundedCornerShape(13.dp)), Alignment.Center) {
-                Glyph(R.drawable.ic_mark, Color.Unspecified, 33.dp)
+            Box(Modifier.size(38.dp).clip(RoundedCornerShape(13.dp)), Alignment.Center) {
+                Image(painterResource(R.drawable.scan_art), null, Modifier.fillMaxSize())
             }
             androidx.compose.foundation.text.BasicText("DentalCheck", Modifier.weight(1f).padding(start = 9.dp),
                 style = Heading.copy(color = Ink, letterSpacing = (-0.8).sp), maxLines = 1,
@@ -56,7 +56,7 @@ internal fun Home(session: ScanSession, camera: () -> Unit, gallery: () -> Unit,
         if(session.shots.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().clip(Panel).background(Ink).clickable { session.screen=Screen.Map }.padding(16.dp),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                Glyph(R.drawable.ic_mark,Color.Unspecified,30.dp)
+                Image(painterResource(R.drawable.scan_art), null, Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)))
                 Column(Modifier.weight(1f)) {
                     Text(if(Angle.Partial in session.angles) "Моя проверка" else "Карта зубов",color=Color.White,fontWeight=FontWeight.Bold)
                     Text(session.angles.summary(),color=Mint,fontSize=14.sp)
@@ -92,7 +92,7 @@ internal fun CheckRow(check: ImageScanResult?, title: String, open: () -> Unit) 
         .padding(13.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val frame = Modifier.size(62.dp).clip(RoundedCornerShape(13.dp))
         if (check == null) Box(frame.background(Blue),contentAlignment=Alignment.Center) {
-            Glyph(R.drawable.ic_mark, Color.Unspecified, 48.dp)
+            Image(painterResource(R.drawable.scan_art), null, Modifier.fillMaxSize())
         }
         else Image(check.bitmap.asImageBitmap(), null, frame, contentScale = ContentScale.Crop)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -150,9 +150,9 @@ internal fun Options(sheet: Sheet, updates: Updates, mode: Mode, change: (Mode) 
                     Text("Расположите зубы в центре рамки.")
                     Text("Уберите блики и тени. Если темно, включите фонарик.")
                     Text("Держите телефон ровно. Если снимок нечёткий, немного отодвиньте камеру.")
-                    Text("Сканер сам выберет резкий кадр.")
+                    Text("Медленно ведите камеру вдоль зубов. Следите за картой и задерживайтесь на серых участках.")
                     Text("Для проверки из галереи выберите оригинал без надписей и зеркального отражения.")
-                    Text("Нумерация рассчитана только на постоянные зубы.")
+                    Text("Карта показывает постоянные зубы, кроме зубов мудрости. Разные ракурсы не гарантируют, что видны все поверхности.")
                 }
             }
         })
