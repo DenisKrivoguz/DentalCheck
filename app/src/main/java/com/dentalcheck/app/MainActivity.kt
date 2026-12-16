@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
                 onSurface = Ink, background = Paper, onBackground = Ink, surfaceContainerHigh = Color.White)) {
                 Surface(Modifier.fillMaxSize(), color = if (dark) Night else Paper, contentColor = Ink) {
                     Box(Modifier.safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
-                        Box(Modifier.widthIn(max = when { dark -> 1800.dp; session.screen in listOf(Screen.Map,Screen.Result,Screen.Compare) -> 1120.dp; else -> 600.dp }).fillMaxSize()) {
+                        Box(Modifier.widthIn(max = when { dark -> 1800.dp; session.screen in listOf(Screen.Map,Screen.Result,Screen.Compare,Screen.Report) -> 1120.dp; else -> 600.dp }).fillMaxSize()) {
                             DentalCheck(session, allowed) { allowed = it }
                         }
                     }
@@ -63,7 +63,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-internal enum class Screen { Home, Live, Result, History, Map, Compare }
+internal enum class Screen { Home, Live, Result, History, Map, Compare, Report }
 internal enum class Sheet { Settings, Tips }
 internal enum class Mode(val title: String, val threshold: Float, val description: String) {
     Strict("Строгий", 0.70f, "Меньше отметок"),
@@ -117,6 +117,7 @@ internal class ScanSession(app: Application) : AndroidViewModel(app) {
     val shots = mutableStateListOf<ImageScanResult>()
     val angles get()=shots.map { it.layout.angle }
     val library=Library(app,viewModelScope)
+    val updates = Updates(app, viewModelScope).apply { checkNow(manual = false) }
     var example by mutableStateOf<ImageScanResult?>(null)
     val displayed get()=example?.let { listOf(it) }
         ?: if(library.opened!=null) library.archived else shots.sortedBy { it.layout.angle.ordinal }
@@ -280,6 +281,7 @@ internal class ScanSession(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        library.closeReport()
         if (detector.isInitialized()) detector.value.close()
         if (layout.isInitialized()) layout.value.close()
     }
@@ -316,8 +318,10 @@ private fun DentalCheck(session: ScanSession, allowed: Boolean, permissionChange
         session.screen=Screen.Home
     }
     fun back() {
+        if(library.operation!=null) return
         session.stop()
         session.screen=when {
+            session.screen==Screen.Report -> { library.closeReport(); Screen.Map }
             session.screen==Screen.Compare -> { library.comparison=emptyList(); Screen.Map }
             session.screen==Screen.Map && library.opened!=null -> { library.leaveVisit();Screen.History }
             session.screen==Screen.Result && session.fromHistory -> Screen.History
@@ -343,6 +347,7 @@ private fun DentalCheck(session: ScanSession, allowed: Boolean, permissionChange
     }
     BackHandler(session.screen!=Screen.Home || session.busy) { if(session.busy) session.stop() else back() }
     when(session.screen) {
+        Screen.Report -> library.preview?.let { ReportScreen(session,it,::back) }
         Screen.Compare -> Comparison(session,::back)
         Screen.Map -> Overview(session,::back,::startCamera,::gallery,::video)
         Screen.Home -> Home(session,::startCamera,::gallery,::video) {
@@ -399,7 +404,7 @@ private fun DentalCheck(session: ScanSession, allowed: Boolean, permissionChange
         AlertDialog({ library.error=null },confirmButton={ TextButton({ library.error=null }) { Text("Закрыть") } },
             text={ Text(message) })
     }
-    session.sheet?.let { Options(it, session.mode, { selection -> session.mode = selection }) { session.sheet = null } }
+    session.sheet?.let { Options(it, session.updates, session.mode, { selection -> session.mode = selection }) { session.sheet = null } }
     if (session.busy) {
         val p=session.progress
         AlertDialog(onDismissRequest = session::stop,

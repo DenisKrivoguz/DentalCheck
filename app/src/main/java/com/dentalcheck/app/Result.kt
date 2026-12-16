@@ -157,12 +157,12 @@ internal fun Result(check: ImageScanResult, back: () -> Unit, fromMap: Boolean, 
 }
 
 @Composable
-internal fun ZoomPhoto(photo: Bitmap, modifier: Modifier, marks: List<Detection> = emptyList()) {
+internal fun ZoomPhoto(photo: Bitmap, modifier: Modifier, marks: List<Detection> = emptyList(), onTap: ((Float,Float)->Unit)? = null) {
     var scale by remember(photo) { mutableFloatStateOf(1f) }
     var shift by remember(photo) { mutableStateOf(Offset.Zero) }
     Box(modifier.clipToBounds(), Alignment.Center) {
         Box(Modifier.aspectRatio(photo.aspect()).pointerInput(photo) {
-            detectTapGestures(onDoubleTap={ point ->
+            detectTapGestures(onTap={ point -> onTap?.invoke(point.x/size.width,point.y/size.height) },onDoubleTap={ point ->
                 scale=if(scale>1f) 1f else 2f
                 shift=if(scale==1f) Offset.Zero else Offset(size.width/2f-point.x,size.height/2f-point.y)
             })

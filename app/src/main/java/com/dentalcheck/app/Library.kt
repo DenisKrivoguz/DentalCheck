@@ -79,9 +79,37 @@ internal class Library(private val app:Application,private val scope:CoroutineSc
         }
     }
 
-    fun export(uri:Uri,items:List<ImageScanResult>) {
+    var preview by mutableStateOf<ReportPreview?>(null)
+        private set
+
+    fun openReport(items:List<ImageScanResult>,session:ScanSession) {
+        if(items.isEmpty() || preview!=null) return
         run("Готовим PDF…",{
-            checkNotNull(app.contentResolver.openOutputStream(uri,"wt")).use { writePdf(items,it) }
+            val file=File.createTempFile("report-", ".pdf", app.cacheDir)
+            try {
+                file.outputStream().use { writePdf(items,it) }
+                val prefix=if(items.any { it.demo }) "DentalCheck-Demo" else "DentalCheck"
+                ReportPreview(file,"$prefix-${items.first().timestamp}.pdf")
+            } catch(e:Exception) {
+                file.delete()
+                throw e
+            }
+        }) {
+            preview=it
+            session.screen=Screen.Report
+        }
+    }
+
+    fun closeReport() {
+        preview?.file?.delete()
+        preview=null
+    }
+
+    fun export(uri:Uri,report:ReportPreview) {
+        run("Сохраняем PDF…",{
+            report.file.inputStream().use { input ->
+                checkNotNull(app.contentResolver.openOutputStream(uri,"wt")).use { input.copyTo(it) }
+            }
         }) { notifyUser("PDF сохранён") }
     }
 

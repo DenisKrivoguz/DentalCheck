@@ -41,7 +41,16 @@ internal fun Home(session: ScanSession, camera: () -> Unit, gallery: () -> Unit,
                 autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(14.sp, 23.sp))
             RoundAction(R.drawable.ic_history, "История проверок", { session.screen = Screen.History })
             Spacer(Modifier.width(6.dp))
-            RoundAction(R.drawable.ic_adjust, "Чувствительность и сведения", { session.sheet = Sheet.Settings })
+            RoundAction(R.drawable.ic_adjust, "Настройки и обновления", { session.sheet = Sheet.Settings })
+        }
+        session.updates.release?.let { next ->
+            FilledTonalButton({ session.sheet = Sheet.Settings }, Modifier.fillMaxWidth()) {
+                Text("Обновление " + next.version + when {
+                    session.updates.ready -> " готово к установке"
+                    session.updates.progress >= 0 -> "  ·  " + session.updates.progress + " %"
+                    else -> " доступно"
+                })
+            }
         }
         ScannerPanel(camera)
         if(session.shots.isNotEmpty()) {
@@ -113,15 +122,19 @@ private fun Credits() {
 }
 
 @Composable
-internal fun Options(sheet: Sheet, mode: Mode, change: (Mode) -> Unit, dismiss: () -> Unit) {
+internal fun Options(sheet: Sheet, updates: Updates, mode: Mode, change: (Mode) -> Unit, dismiss: () -> Unit) {
     val settings = sheet == Sheet.Settings
     AlertDialog(onDismissRequest = dismiss,
-        title = { Text(if (settings) "Чувствительность" else "Как снять зубы", style = Heading) },
+        title = { Text(if (settings) "Настройки" else "Как снять зубы", style = Heading) },
         confirmButton = { TextButton(dismiss) { Text("Готово") } },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (settings) {
-                    Text("Настройка действует только для новых снимков.")
+                    if (updates.supported) {
+                        UpdatePanel(updates)
+                        HorizontalDivider(color = Ice)
+                    }
+                    Text("Чувствительность", fontWeight = FontWeight.Bold)
                     Mode.entries.forEach { item ->
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                             .background(if (item == mode) Ice else Paper).clickable { change(item) }.padding(12.dp),
@@ -133,7 +146,6 @@ internal fun Options(sheet: Sheet, mode: Mode, change: (Mode) -> Unit, dismiss: 
                             if (item == mode) Glyph(R.drawable.ic_tick, label = "Выбран")
                         }
                     }
-                    Text("DentalCheck ${BuildConfig.VERSION_NAME} · Обработка на устройстве", color = Muted)
                 } else {
                     Text("Расположите зубы в центре рамки.")
                     Text("Уберите блики и тени. Если темно, включите фонарик.")

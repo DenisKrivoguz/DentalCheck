@@ -20,29 +20,41 @@ private val gold=Gold.toArgb()
 
 internal fun writePdf(items:List<ImageScanResult>,out:OutputStream) {
     require(items.isNotEmpty())
-    val demo=items.any { it.demo }
+    val summaries=reportPages(items.map { it.numbers },items.map { it.pairStarts })
+    val total=summaries.size+items.size
+    val date=if (items.any { it.demo }) "Пример" else items.minOf { it.timestamp }.fullDate()
+    val names=items.mapIndexed { i,item ->
+        if (item.layout.angle==Angle.Partial) "Фрагмент ${items.take(i+1).count { it.layout.angle==Angle.Partial }}"
+        else item.layout.angle.label
+    }
     val pdf=PdfDocument()
     try {
-        fun page(number:Int,title:String,content:Page.()->Unit) {
-            val info=PdfDocument.PageInfo.Builder(WIDTH,HEIGHT,number).create()
-            val sheet=pdf.startPage(info)
+        fun page(number:Int,title:String,w:Int,h:Int,content:Page.()->Unit) {
+            val sheet=pdf.startPage(PdfDocument.PageInfo.Builder(w,h,number).create())
             try {
                 Page(sheet.canvas).apply {
-                    box(34,27,42,45,blue,3)
-                    text("DentalCheck",51,42,16,blue,true)
-                    text(if(demo) "Демонстрационная проверка" else "Предварительная проверка",561,42,12,if(demo) blue else muted,true,true)
-                    text(title,34,84,25,ink,true)
+                    text("DentalCheck",34,41,17,blue,true)
+                    text(date,w-34,41,12,muted,false,true)
+                    text(title,34,81,24,ink,true)
+                    text("$number / $total",w-34,80,12,muted,false,true)
                     content()
-                    box(34,783,561,784,0xffd5deed.toInt())
-                    text("Проверка по фото не заменяет осмотр стоматолога.",34,807,10,muted)
-                    text("$number / ${items.size+1}",561,807,11,ink,true,true)
                 }
             } finally { pdf.finishPage(sheet) }
         }
-        page(1,if(items.all { it.layout.angle==Angle.Partial }) "Проверка по фото" else "Карта зубов") { summary(items) }
-        items.forEachIndexed { index,item ->
-            val title=if(item.layout.angle==Angle.Partial) "Фрагмент · без ракурса" else item.layout.angle.label
-            page(index+2,title) { details(item) }
+        summaries.forEachIndexed { index,summary ->
+            page(index+1,if(index==0) "Карта зубов" else "Отметки",WIDTH,HEIGHT) {
+                if(index==0) {
+                    chart(items)
+                    formula(items.flatMap { it.layout.visible }.toSet())
+                }
+                table(summary.rows,names,items,summaries.size,index==0)
+            }
+        }
+        items.forEachIndexed { i,item ->
+            val pair=item.detections.isNotEmpty()
+            val photoWidth=if(pair) 380 else 774
+            val h=(photoWidth.toFloat()*item.bitmap.height/item.bitmap.width).toInt().coerceIn(220,if(pair) 650 else 495)
+            page(summaries.size+i+1,names[i],842,h+135) { details(item,h) }
         }
         pdf.writeTo(out)
     } finally { pdf.close() }
@@ -61,17 +73,11 @@ private class Page(val canvas:Canvas) {
         paint.color=color
         canvas.drawRoundRect(l.toFloat(),t.toFloat(),r.toFloat(),b.toFloat(),radius.toFloat(),radius.toFloat(),paint)
     }
-    fun summary(items:List<ImageScanResult>) {
+    fun chart(items:List<ImageScanResult>) {
         val visible=items.flatMap { it.layout.visible }.toSet()
         val linked=items.flatMap { it.numbers.filterNotNull() }.toSet()
-        text("Начало проверки  ·  ${items.minOf { it.timestamp }.fullDate()}",34,108,11,muted)
-        val views=items.map { it.layout.angle }
-        text(views.summary(),561,108,12,blue,true,true)
-        val hasPartial=Angle.Partial in views
-        if(views.all { it==Angle.Partial }) {
-            photo(items.first(),129,items.first().detections.isNotEmpty(),258)
-            text("Ракурс не определён. Кадры проверены без привязки к номерам зубов.",34,409,11,muted)
-        } else {
+        canvas.save()
+        canvas.translate(0f,-28f)
         box(34,129,561,388,Night.toArgb(),16)
         text("Ваша правая",53,152,12,Color.WHITE)
         text("Ваша левая",542,152,12,Color.WHITE,false,true)
@@ -95,87 +101,82 @@ private class Page(val canvas:Canvas) {
             box(x,366,x+10,376,c,5)
             text(label,x+16,375,11,Color.WHITE)
         }
-        text("Номера постоянных зубов приблизительны. Серый цвет означает, что данных нет.",34,409,11,muted)
-        }
-        text("Снимки и отметки",34,442,18,ink,true)
-        text("Ракурс",47,467,11,muted,true)
-        text("Источник",176,467,11,muted,true)
-        text("Зоны",360,467,11,muted,true)
-        text("Страница",548,467,11,muted,true,true)
-        val rows=if(hasPartial) views else standardAngles
-        val step=minOf(30,160/rows.size)
-        rows.forEachIndexed { i,angle ->
-            val idx=if(hasPartial) i else items.indexOfFirst { it.layout.angle==angle }
-            val check=items.getOrNull(idx)
-            val y=486+i*step
-            if(i%2==0) box(34,y-13,561,y+step-15,paper,5)
-            text(if(angle==Angle.Partial) "Без ракурса" else angle.label,47,y,12,ink,true)
-            text(check?.source ?: "Нет снимка",176,y,12,if(check==null) muted else ink)
-            text(check?.let { zones(it.detections.size) } ?: "—",360,y)
-            text(if(idx<0) "—" else (idx+2).toString(),548,y,12,blue,true,true)
-        }
-        text("Как читать отчёт",34,645,17,ink,true)
-        text("На зеркальном снимке правая и левая стороны могут поменяться местами.",34,670)
-        text("Нумерация рассчитана на постоянные зубы.",34,690)
-        text("Одна зона может быть видна на нескольких снимках. Номера зон на каждой",34,717)
-        text("странице начинаются с единицы.",34,735)
-        text("Отсутствие отметок не исключает кариес.",34,762,12,ink,true)
-    }
-
-    private fun photo(item:ImageScanResult,top:Int,marked:Boolean,height:Int=206) {
-        val original=item.bitmap
-        val ratioLimit=1250f/maxOf(original.width,original.height)
-        val b=if(ratioLimit<1f) Bitmap.createScaledBitmap(original,
-            (original.width*ratioLimit).toInt().coerceAtLeast(1),
-            (original.height*ratioLimit).toInt().coerceAtLeast(1),true) else original
-        val ratio=minOf(527f/b.width,height.toFloat()/b.height)
-        val w=ratio*b.width
-        val h=ratio*b.height
-        box(34,top,561,top+height,paper,8)
-        canvas.save()
-        canvas.translate((WIDTH-w)/2,top+(height-h)/2)
-        paint.color=Color.WHITE
-        canvas.drawBitmap(b,null,RectF(0f,0f,w,h),paint)
-        if(marked) drawMarks(canvas,w,h,item.detections,minOf(.84f,w/290f))
         canvas.restore()
     }
-    fun details(item:ImageScanResult) {
-        text("${item.source}  ·  ${item.timestamp.fullDate()}",34,106,11,muted)
-        text("Исходный кадр",34,133,13,ink,true)
-        if(item.pairStarts.any { it!=null })
-            text("Для одной зоны возможны два номера",561,133,10,blue,true,true)
-        if(item.detections.isEmpty()) {
-            photo(item,143,false,400)
-            text("На этом снимке нет отметок",34,575,15,ink,true)
-            text("Это не исключает кариес. Качество снимка и ракурс влияют на результат.",34,598,12,muted)
-            val ids=item.layout.visible.sorted()
-            text("Предполагаемые номера зубов",34,637,13,ink,true)
-            if(ids.isEmpty()) text("Номера не определены",34,663,12,muted)
-            ids.chunked(16).forEachIndexed { row,chunk ->
-                chunk.forEachIndexed { col,number ->
-                    val x=34+33*col
-                    val y=650+row*28
-                    box(x,y,x+29,y+24,paper,6)
-                    text(number.toString(),x+8,y+16,11,blue,true)
-                }
+
+    fun formula(visible:Set<Int>) {
+        text("Зубная формула",34,395,17,ink,true)
+        box(34,410,561,438,paper,6)
+        text("Челюсть",46,429,12,muted,true)
+        text("Справа",159,429,12,muted,true)
+        text("Слева",359,429,12,muted,true)
+        for(upper in listOf(true,false)) {
+            val y=if(upper) 458 else 487
+            text(if(upper) "Верхняя" else "Нижняя",46,y,13,ink,true)
+            text(formulaSide(visible,if(upper) 1 else 4),159,y,13)
+            text(formulaSide(visible,if(upper) 2 else 3),359,y,13)
+            box(34,y+8,561,y+9,paper)
+        }
+    }
+
+    fun table(rows:List<ReportRow>,names:List<String>,items:List<ImageScanResult>,summaryCount:Int,first:Boolean) {
+        val top=if(first) FIRST_TABLE else NEXT_TABLE
+        if(first) {
+            text(if(rows.isEmpty()) "Снимки" else "Отметки",34,top-16,17,ink,true)
+            val count=items.sumOf { it.detections.size }
+            text(if(count==0) "Нет отметок" else "Всего  $count",561,top-16,12,muted,true,true)
+        }
+        box(34,top,561,top+TABLE_HEADER,paper,6)
+        text("Стр.",545,top+21,12,muted,true,true)
+        if(rows.isEmpty()) {
+            text("Ракурс",46,top+21,12,muted,true)
+            text("Распознано зубов",230,top+21,12,muted,true)
+            items.forEachIndexed { i,item ->
+                val y=top+TABLE_HEADER+i*ROW_HEIGHT
+                text(names[i],46,y+20,13)
+                text(item.layout.visible.size.toString(),230,y+20,13)
+                text((summaryCount+i+1).toString(),545,y+20,13,blue,true,true)
+                box(34,y+29,561,y+30,paper)
             }
-        } else {
-            photo(item,143,false)
-            val review=item.reviewZones()
-            text("Снимок с отметками",34,374,13,ink,true)
-            if (review.isNotEmpty()) text(reviewTitle(review),164,374,10,blue,true)
-            text(zones(item.detections.size),561,374,12,blue,true,true)
-            photo(item,384,true)
+            return
         }
-        item.detections.forEachIndexed { index,box ->
-            val x=34+index%2*270
-            val y=610+index/2*18
-            val tooth=item.numberLabel(index).lowercase()
-            val frequency=box.frequency?.let { " · $it кадров" }.orEmpty()
-            text("Зона ${index+1} · $tooth$frequency",x,y,11,ink)
+        text("Возможный зуб",46,top+21,12,muted,true)
+        text("Расположение",174,top+21,12,muted,true)
+        text("Ракурс",310,top+21,12,muted,true)
+        text("Метка",425,top+21,12,muted,true)
+        rows.forEachIndexed { i,row ->
+            val y=top+TABLE_HEADER+i*ROW_HEIGHT
+            text(row.tooth,46,y+20,14,if(row.tooth=="—") muted else ink,true)
+            text(row.position,174,y+20,13)
+            text(names[row.image],310,y+20,13)
+            box(433,y+5,453,y+25,gold,10)
+            text(row.zone.toString(),if(row.zone<10) 440 else 436,y+19,12,ink,true)
+            text((summaryCount+row.image+1).toString(),545,y+20,13,blue,true,true)
+            box(34,y+29,561,y+30,paper)
         }
-        if(item.detections.any { it.compared>1 })
-            text("Повторная отметка на нескольких кадрах не подтверждает диагноз.",34,735,11,muted)
-        if(!item.quality.isUsable) text(item.quality.advice,34,760,10,muted)
+    }
+
+    fun details(item:ImageScanResult,height:Int) {
+        val src=item.bitmap
+        val side=maxOf(src.width,src.height)
+        val b=if(side>1250) Bitmap.createScaledBitmap(src,
+            (1250L*src.width/side).toInt().coerceAtLeast(1),
+            (1250L*src.height/side).toInt().coerceAtLeast(1),true) else src
+        val paired=item.detections.isNotEmpty()
+        val slot=if(paired) 380 else 774
+        val scale=minOf(slot.toFloat()/b.width,height.toFloat()/b.height)
+        val w=scale*b.width
+        val h=scale*b.height
+        fun draw(x:Int,marked:Boolean) {
+            canvas.save()
+            try {
+                canvas.translate(x+(slot-w)/2,101+(height-h)/2)
+                paint.color=Color.WHITE
+                canvas.drawBitmap(b,null,RectF(0f,0f,w,h),paint)
+                if(marked) drawMarks(canvas,w,h,item.detections,minOf(1f,w/290f))
+            } finally { canvas.restore() }
+        }
+        draw(34,false)
+        if(paired) draw(428,true)
     }
 }

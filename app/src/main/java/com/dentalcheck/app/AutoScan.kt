@@ -21,14 +21,16 @@ internal suspend fun inspectFiles(context:Context,source:Source,detector:LayoutD
     val partial=Fragments<Candidate>()
     val stills=source is Source.Photos
     var gate=CaptureGate()
-    var recent=emptyList<Frame>()
+    data class Pick(val frame:Frame,val item:Candidate,val evidence:VideoEvidence)
+    val recent=mutableListOf<Pick>()
+    var acceptedShortView=false
     ReplaySource(context,source).use { reader ->
         val n=reader.open()
         for(i in 0 until n) {
             currentCoroutineContext().ensureActive()
             val frame=try { reader.read(i,detector) } catch (e:Exception) {
                 if(e is CancellationException) throw e
-                gate=CaptureGate();recent=emptyList();continue
+                gate=CaptureGate();recent.clear();acceptedShortView=false;continue
             }
             if(i%5==0 || stills) {
                 val b=frame.photo
@@ -37,22 +39,53 @@ internal suspend fun inspectFiles(context:Context,source:Source,detector:LayoutD
                     (b.height*ratio).toInt().coerceAtLeast(1),true)
                 update(Progress(i+1,n,best.ordered().size+partial.ordered().size,thumb))
             }
-            val chosen=if(stills) frame else {
-                val decision=gate.sample(frame.time,frame.quality)
-                recent=decision?.since?.let { bestFrames(recent,frame,it) }.orEmpty()
-                if(decision?.cue!=Cue.Done) continue
+            var decision=if(stills) null else gate.sample(frame.time,frame.quality)
+            if(decision?.cue==Cue.Motion) {
                 gate=CaptureGate()
-                recent.maxBy { it.quality.score }
+                decision=gate.sample(frame.time,frame.quality)
             }
-            val name=if(stills) "Фото ${chosen.number}" else "${source.title} ${chosen.time.clock()}"
-            // Keep only timestamps for video runners-up, not two extra bitmaps per angle.
-            val neighbours = if (source is Source.Video)
-                recent.filter { it.number != chosen.number }.map { it.number-1 } else emptyList()
-            recent = emptyList()
-            val item=candidate(chosen.photo,name,detector,chosen.quality)
-                ?.copy(neighbourIndices=neighbours) ?: continue
-            if(item.layout.angle==Angle.Partial) partial.add(chosen.quality.samples,item.rank,item)
-            else best.add(item.layout.angle,item.rank,item)
+            if(!stills) {
+                val since=decision?.since
+                if(since==null) {
+                    recent.clear()
+                    acceptedShortView=false
+                    continue
+                }
+                if(recent.any { it.frame.time<since }) {
+                    recent.clear()
+                    acceptedShortView=false
+                }
+            }
+            val name=if(stills) "Фото ${frame.number}" else "${source.title} ${frame.time.clock()}"
+            val item=candidate(frame.photo,name,detector,frame.quality)
+            if(stills) {
+                if(item==null) continue
+                if(item.layout.angle==Angle.Partial) partial.add(frame.quality.samples,item.rank,item)
+                else best.add(item.layout.angle,item.rank,item)
+                continue
+            }
+            if(item!=null) {
+                val view=item.layout
+                recent+=Pick(frame,item,VideoEvidence(i,view.angle,frame.quality.score.toFloat(),
+                    view.probability,view.visible.size))
+            }
+            val complete=decision?.cue==Cue.Done
+            val selected=chooseVideoFrame(recent.map { it.evidence },complete)
+            if(selected!=null) {
+                val chosen=recent.first { it.evidence==selected }
+                val neighbours=recent.filter { it!==chosen && it.evidence.angle==selected.angle }
+                    .sortedByDescending { it.evidence.sharpness }.take(2).map { it.evidence.index }
+                val result=chosen.item.copy(rank=selected.rank,neighbourIndices=neighbours)
+                if(selected.angle!=Angle.Partial) {
+                    best.add(selected.angle,selected.rank,result)
+                    if(!complete) acceptedShortView=true
+                } else if(!acceptedShortView) partial.add(chosen.frame.quality.samples,selected.rank,result)
+            }
+            if(complete) {
+                gate=CaptureGate()
+                recent.clear()
+                acceptedShortView=false
+            }
         }
     }
     return best.ordered()+partial.ordered()

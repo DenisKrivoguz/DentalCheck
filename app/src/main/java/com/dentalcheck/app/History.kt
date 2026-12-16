@@ -1,7 +1,5 @@
 package com.dentalcheck.app
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -19,17 +17,9 @@ import androidx.compose.ui.unit.*
 
 @Composable
 internal fun PdfAction(session:ScanSession,items:List<ImageScanResult>) {
-    val launcher=rememberLauncherForActivityResult(CreateDocument("application/pdf")) { uri ->
-        if(uri!=null && items.isNotEmpty()) session.library.export(uri,items)
-    }
-    Button({
-        val name=if(items.any { it.demo }) "DentalCheck-Demo" else "DentalCheck"
-        runCatching { launcher.launch("$name-${items.first().timestamp}.pdf") }
-            .onFailure { session.failure="Не удалось открыть выбор папки." }
-    },contentPadding=PaddingValues(horizontal=15.dp),modifier=Modifier.heightIn(min=46.dp)) {
-        Glyph(R.drawable.ic_save,Color.White,18.dp,"Экспорт проверки в PDF")
-        Spacer(Modifier.width(6.dp))
-        Text("PDF",fontWeight=FontWeight.Bold)
+    Button({ session.library.openReport(items,session) },
+        contentPadding=PaddingValues(horizontal=13.dp),modifier=Modifier.heightIn(min=46.dp)) {
+        Text("Открыть PDF",fontWeight=FontWeight.Bold)
     }
 }
 
